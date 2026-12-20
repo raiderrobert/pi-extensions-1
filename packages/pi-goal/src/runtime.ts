@@ -29,6 +29,7 @@ export { queueGoalSafetyReset, resetGoalSafetyEpoch } from "./safety.js";
 
 import { DEFAULT_GOAL_SETTINGS, type GoalSettings, type GoalSettingsLoadIssue } from "./settings.js";
 import { assertGoalToolsAvailable, goalToolsAvailable } from "./tool-policy.js";
+import { MAX_GOAL_ID_LENGTH } from "./tool-specs.js";
 import { UsageLimitRecovery } from "./usage-limit-recovery.js";
 import { type GoalWait, GoalWaitTimer, type UsageLimitScope } from "./wait.js";
 import { WorkflowMutex, type WorkflowMutexOwner } from "./workflow-mutex.js";
@@ -129,7 +130,8 @@ export interface StatusContext {
 
 export const STATUS_KEY = "goal";
 export const GOAL_STATE_ENTRY_TYPE = "goal-state";
-export const MAX_GOAL_ID_LENGTH = 128;
+
+export { MAX_GOAL_ID_LENGTH };
 
 /** Canonical Goal state passed to the in-process managed-run publisher. */
 export type GoalStateSnapshotStatus = GoalStatus | "cleared";

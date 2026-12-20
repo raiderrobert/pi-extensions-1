@@ -14,9 +14,13 @@ import { WAIT_GOAL_ID, waitRenderFixtures } from "./support/goal-wait-render-fix
 
 const { packageRoot, loadBuilder } = registerRuntimeBuilderContract({
   packageId: "pi-goal",
-  forbiddenEagerInputs: ["src/menu.ts", "src/settings-ui.ts"],
-  forbiddenEagerExternals: ["@narumitw/pi-tui-kit"],
-  allowedEagerExternals: ["@narumitw/pi-tui-kit/terminal-document"],
+  forbiddenEagerInputs: ["src/menu.ts", "src/settings-ui.ts", "src/runtime.ts", "src/persistence.ts", "src/tools.ts"],
+  forbiddenEagerExternals: [
+    "@narumitw/pi-tui-kit",
+    "@earendil-works/pi-tui",
+    "@earendil-works/pi-coding-agent",
+    "@earendil-works/pi-ai",
+  ],
 });
 
 test("generated runtime is loadable by Pi's Jiti resource loader", async () => {
@@ -46,13 +50,14 @@ test("generated runtime is loadable by Pi's Jiti resource loader", async () => {
     const tool = extension.tools.get("goal_wait")?.definition;
     assert.ok(tool?.renderCall && tool.renderResult);
     const theme = { fg: (_role: string, text: string) => text, bold: (text: string) => text } as Theme;
+    const redraw = Promise.withResolvers<void>();
     const renderContext: Parameters<NonNullable<ToolRenderers["renderResult"]>>[3] = {
       args: {},
       toolCallId: "loaded-wait",
       cwd: root,
       state: {},
       lastComponent: undefined,
-      invalidate() {},
+      invalidate: redraw.resolve,
       executionStarted: true,
       argsComplete: true,
       isPartial: false,
@@ -64,7 +69,9 @@ test("generated runtime is loadable by Pi's Jiti resource loader", async () => {
       keyText: () => "",
       keyHint: () => "",
     };
-    assert.deepEqual(tool.renderCall({}, theme, renderContext).render(80), ["Goal Wait"]);
+    const call = tool.renderCall({}, theme, renderContext);
+    await redraw.promise;
+    assert.deepEqual(call.render(80), ["Goal Wait"]);
     for (const fixture of waitRenderFixtures) {
       for (const expanded of [false, true]) {
         const result = {

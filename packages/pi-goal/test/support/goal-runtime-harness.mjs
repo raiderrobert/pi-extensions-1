@@ -14,7 +14,6 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 
-const extensionPath = resolve(import.meta.dirname, "../../src/goal.ts");
 const generatedPath = resolve(import.meta.dirname, "../../dist/index.ts");
 
 export async function createHarness(
@@ -30,7 +29,7 @@ export async function createHarness(
   // Keep existing recovery and budget probes on the immediate-stop path so
   // their exact request counts exclude the separate report.
   return createRuntime(
-    extensionPath,
+    generatedPath,
     responses,
     fauxOptions,
     prepareSession,

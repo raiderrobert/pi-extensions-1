@@ -3,17 +3,15 @@ import {
   DEFAULT_MAX_LINES,
   defineTool,
   type ExtensionAPI,
-  getMarkdownTheme,
   truncateHead,
 } from "@earendil-works/pi-coding-agent";
-import { Markdown } from "@earendil-works/pi-tui";
-import { Type } from "typebox";
+import { renderGoalCompletion } from "./completion-renderer.js";
+
+export { goalCompletionMarkdown, renderGoalCompletion } from "./completion-renderer.js";
+
 import { notifyTerminal, safeTerminalText } from "./errors.js";
 import {
   formatStatus,
-  GOAL_BLOCKED_TOOL,
-  GOAL_COMPLETE_TOOL,
-  GOAL_WAIT_TOOL,
   type GoalRuntime,
   goalIdRejectionReason,
   isContradictoryCompletionSummary,
@@ -23,12 +21,14 @@ import {
   truncateNotification,
 } from "./runtime.js";
 import {
-  createGoalWait,
-  MAX_GOAL_WAIT_DELAY_MS,
-  MAX_GOAL_WAIT_REASON_LENGTH,
-  MIN_GOAL_WAIT_DELAY_MS,
-  resolveGoalWaitDelay,
-} from "./wait.js";
+  blocked,
+  complete,
+  MAX_BLOCKER_EVIDENCE_LENGTH,
+  MAX_BLOCKER_REASON_LENGTH,
+  MAX_COMPLETION_SUMMARY_LENGTH,
+  wait,
+} from "./tool-specs.js";
+import { createGoalWait, MAX_GOAL_WAIT_DELAY_MS, MAX_GOAL_WAIT_REASON_LENGTH, resolveGoalWaitDelay } from "./wait.js";
 import { renderGoalWaitCall, renderGoalWaitResult } from "./wait-renderer.js";
 
 interface GoalCompleteDetails {
@@ -55,31 +55,9 @@ interface GoalWaitDetails {
 }
 
 const MAX_GOAL_TEXT_LENGTH = 4_000;
-const MAX_COMPLETION_SUMMARY_LENGTH = 4_000;
-const MAX_BLOCKER_REASON_LENGTH = 1_000;
-const MAX_BLOCKER_EVIDENCE_LENGTH = 4_000;
-
-export function registerGoalTools(pi: ExtensionAPI, runtime: GoalRuntime) {
+export function createGoalTools(runtime: GoalRuntime) {
   const goalCompleteTool = defineTool({
-    name: GOAL_COMPLETE_TOOL,
-    exposure: "model-only",
-    label: "Goal Complete",
-    description:
-      "Mark an active goal complete only when the latest effective Goal contract explicitly says Goal mode is active, supplies the matching current goal_id, and every requirement is verified. Tool visibility alone does not activate Goal mode. Never call for ordinary work, partial progress, blockers, failures, or unverified work.",
-    parameters: Type.Object({
-      goal_id: Type.String({
-        minLength: 1,
-        maxLength: MAX_GOAL_ID_LENGTH,
-        description:
-          "The exact goal_id shown in the current active goal prompt. Used only to reject stale completion calls from older turns.",
-      }),
-      summary: Type.String({
-        minLength: 1,
-        maxLength: MAX_COMPLETION_SUMMARY_LENGTH,
-        description:
-          "State what was completed and what evidence verified it. Do not use this tool to report partial progress, blockers, failures, or remaining work.",
-      }),
-    }),
+    ...complete,
     renderResult(result) {
       return renderGoalCompletion(result);
     },
@@ -193,32 +171,7 @@ export function registerGoalTools(pi: ExtensionAPI, runtime: GoalRuntime) {
   });
 
   const goalBlockedTool = defineTool({
-    name: GOAL_BLOCKED_TOOL,
-    exposure: "model-only",
-    label: "Goal Blocked",
-    description:
-      "Stop an active goal only when the latest effective Goal contract explicitly says Goal mode is active, supplies the matching current goal_id, and the same evidenced external blocker recurred for at least three consecutive Goal turns. Tool visibility alone does not activate Goal mode. Never call for ordinary clarification, uncertainty, incomplete work, or recoverable failures.",
-    parameters: Type.Object({
-      goal_id: Type.String({
-        minLength: 1,
-        maxLength: MAX_GOAL_ID_LENGTH,
-        description: "The exact goal_id shown in the current active goal prompt.",
-      }),
-      reason: Type.String({
-        minLength: 1,
-        maxLength: MAX_BLOCKER_REASON_LENGTH,
-        description: "The specific user or external action required to unblock the goal.",
-      }),
-      evidence: Type.String({
-        minLength: 1,
-        maxLength: MAX_BLOCKER_EVIDENCE_LENGTH,
-        description: "Concrete evidence from the repeated attempts that proves the impasse.",
-      }),
-      repeated_turns: Type.Integer({
-        minimum: 3,
-        description: "Number of separate turns spent trying to resolve this same blocker.",
-      }),
-    }),
+    ...blocked,
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const blockedGoal = runtime.activeGoal;
       const goal = blockedGoal?.text ?? "unknown goal";
@@ -270,31 +223,10 @@ export function registerGoalTools(pi: ExtensionAPI, runtime: GoalRuntime) {
   });
 
   const goalWaitTool = defineTool({
-    name: GOAL_WAIT_TOOL,
-    exposure: "model-only",
-    label: "Goal Wait",
+    ...wait,
     renderCall: renderGoalWaitCall,
     renderResult: renderGoalWaitResult,
-    description: `Keep an active goal quiet only when the latest effective Goal contract explicitly says Goal mode is active, supplies the matching current goal_id, and progress depends on an arranged external wake event or one safety deadline. Tool visibility alone does not activate Goal mode. Call goal_wait alone. Omit resume_after_ms to use the configured default (five minutes unless changed; no deadline if Off). Requests below ${MIN_GOAL_WAIT_DELAY_MS}ms are clamped to ${MIN_GOAL_WAIT_DELAY_MS}ms. Never call for ordinary unfinished work.`,
-    parameters: Type.Object({
-      goal_id: Type.String({
-        minLength: 1,
-        maxLength: MAX_GOAL_ID_LENGTH,
-        description: "The exact goal_id shown in the current active goal prompt.",
-      }),
-      reason: Type.String({
-        minLength: 1,
-        maxLength: MAX_GOAL_WAIT_REASON_LENGTH,
-        description: "Why the goal is waiting and which external event should wake it.",
-      }),
-      resume_after_ms: Type.Optional(
-        Type.Integer({
-          minimum: 1,
-          maximum: MAX_GOAL_WAIT_DELAY_MS,
-          description: `Optional safety deadline in milliseconds that requests one continuation if no wake message arrives. If omitted, use the configured default. Values below ${MIN_GOAL_WAIT_DELAY_MS} are accepted but clamped to ${MIN_GOAL_WAIT_DELAY_MS}.`,
-        }),
-      ),
-    }),
+
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const activeGoal = runtime.activeGoal;
       const goal = activeGoal?.text ?? "unknown goal";
@@ -367,36 +299,14 @@ export function registerGoalTools(pi: ExtensionAPI, runtime: GoalRuntime) {
     },
   });
 
+  return { goalCompleteTool, goalBlockedTool, goalWaitTool };
+}
+
+export function registerGoalTools(pi: ExtensionAPI, runtime: GoalRuntime) {
+  const { goalCompleteTool, goalBlockedTool, goalWaitTool } = createGoalTools(runtime);
   pi.registerTool(goalCompleteTool);
   pi.registerTool(goalBlockedTool);
   pi.registerTool(goalWaitTool);
-}
-
-interface GoalCompletionRenderResult {
-  content: Array<{ type: string; text?: string }>;
-  details?: unknown;
-}
-
-export function goalCompletionMarkdown(result: GoalCompletionRenderResult) {
-  const content = result.content
-    .filter((block) => block.type === "text" && typeof block.text === "string")
-    .map((block) => block.text)
-    .join("\n")
-    .trim();
-  const completionPrefix = "Goal complete:";
-  if (!content.startsWith(completionPrefix)) return content;
-
-  const details = result.details;
-  const summary =
-    details && typeof details === "object" && "summary" in details && typeof details.summary === "string"
-      ? details.summary
-      : content.slice(completionPrefix.length);
-  const safeSummary = safeTerminalText(summary);
-  return safeSummary ? `**Goal complete**\n\n${safeSummary}` : "**Goal complete**";
-}
-
-export function renderGoalCompletion(result: GoalCompletionRenderResult) {
-  return new Markdown(goalCompletionMarkdown(result), 0, 0, getMarkdownTheme());
 }
 
 function toolContent(text: string) {

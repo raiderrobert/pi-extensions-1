@@ -169,7 +169,7 @@ export class GoalRunController {
     this.usedRunIds.clear();
   }
 
-  private async handleStart(data: unknown) {
+  async handleStart(data: unknown) {
     const runId = parseRunId(data);
     if (!runId) return;
     const session = this.session;
@@ -254,7 +254,7 @@ export class GoalRunController {
     if (run.cancelRequested) this.cancelActiveRun(run, session, run.cancelReason);
   }
 
-  private handleCancel(data: unknown) {
+  handleCancel(data: unknown) {
     const runId = parseRunId(data);
     if (!runId) return;
     const session = this.session;
