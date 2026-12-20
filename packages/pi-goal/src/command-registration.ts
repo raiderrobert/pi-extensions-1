@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { completeGoalArguments, parseCommand } from "./command.js";
+import { goalCommandSpec, parseCommand } from "./command.js";
 import type { GoalCommandController } from "./commands.js";
 import { isStaleContextError, notifyTerminal, safeTerminalText } from "./errors.js";
 import { captureMenuOwnership, type GoalRuntime } from "./runtime.js";
@@ -19,78 +19,83 @@ export function registerGoalCommand(
   commands: GoalCommandController,
   options: GoalCommandRegistrationOptions = {},
 ) {
+  pi.registerCommand("goal", { ...goalCommandSpec, handler: createGoalHandler(pi, runtime, commands, options) });
+}
+
+export function createGoalHandler(
+  pi: ExtensionAPI,
+  runtime: GoalRuntime,
+  commands: GoalCommandController,
+  options: GoalCommandRegistrationOptions = {},
+) {
   const loadGoalManager = cachedModuleLoader(options.loadGoalManager ?? (() => import("./menu.js")));
   const loadGoalSettings = cachedModuleLoader(options.loadGoalSettings ?? (() => import("./settings-ui.js")));
 
-  pi.registerCommand("goal", {
-    description: "Run a goal to completion: /goal [--tokens 100k] <goal_to_complete>",
-    getArgumentCompletions: (prefix) => completeGoalArguments(prefix),
-    handler: async (args, ctx) => {
-      try {
-        const result = parseCommand(args);
-        if (typeof result === "string") {
-          reportCommandError(result, ctx);
-          return;
+  return async (args: string, ctx: ExtensionCommandContext) => {
+    try {
+      const result = parseCommand(args);
+      if (typeof result === "string") {
+        reportCommandError(result, ctx);
+        return;
+      }
+      if (result.kind === "show" && args.trim() === "") {
+        const menuIsCurrent = captureMenuOwnership(runtime, ctx);
+        let managerModule: GoalManagerModule;
+        try {
+          managerModule = await loadGoalManager();
+        } catch (error) {
+          if (!menuIsCurrent()) return;
+          throw error;
         }
-        if (result.kind === "show" && args.trim() === "") {
-          const menuIsCurrent = captureMenuOwnership(runtime, ctx);
-          let managerModule: GoalManagerModule;
+        if (!menuIsCurrent()) return;
+        const { showGoalManager } = managerModule;
+        const getExternalEditorCommand = () => pi.getSettings().externalEditor;
+        const showSettings = async (menuCtx: ExtensionCommandContext, target?: "automatic") => {
+          const settingsAreCurrent = captureMenuOwnership(runtime, menuCtx);
+          const previewGoalId = runtime.activeGoal?.id;
+          let settingsModule: GoalSettingsModule;
           try {
-            managerModule = await loadGoalManager();
+            settingsModule = await loadGoalSettings();
           } catch (error) {
-            if (!menuIsCurrent()) return;
+            if (!settingsAreCurrent()) return;
             throw error;
           }
-          if (!menuIsCurrent()) return;
-          const { showGoalManager } = managerModule;
-          const getExternalEditorCommand = () => pi.getSettings().externalEditor;
-          const showSettings = async (menuCtx: ExtensionCommandContext, target?: "automatic") => {
-            const settingsAreCurrent = captureMenuOwnership(runtime, menuCtx);
-            const previewGoalId = runtime.activeGoal?.id;
-            let settingsModule: GoalSettingsModule;
-            try {
-              settingsModule = await loadGoalSettings();
-            } catch (error) {
-              if (!settingsAreCurrent()) return;
-              throw error;
-            }
-            if (!settingsAreCurrent() || runtime.activeGoal?.id !== previewGoalId) return "stale" as const;
-            const { showGoalSettings } = settingsModule;
-            return showGoalSettings(runtime, menuCtx, {
-              settingsPath: options.settingsPath,
-              initialScreen: target,
-              getExternalEditorCommand,
-            });
-          };
-          await showGoalManager(runtime, commands, ctx, showSettings, getExternalEditorCommand);
-          return;
-        }
-        switch (result.kind) {
-          case "show":
-            commands.showGoal(ctx);
-            return;
-          case "pause":
-            commands.pauseGoal(ctx);
-            return;
-          case "resume":
-            await commands.resumeGoal(ctx);
-            return;
-          case "clear":
-            commands.clearGoal(ctx);
-            return;
-          case "edit":
-            await commands.editGoal(result.objective ?? "", result.tokenBudget, ctx);
-            return;
-          case "start":
-            await commands.startGoal(result.objective ?? "", result.tokenBudget, ctx);
-            return;
-        }
-      } catch (error) {
-        if (isStaleContextError(error)) return;
-        throw error;
+          if (!settingsAreCurrent() || runtime.activeGoal?.id !== previewGoalId) return "stale" as const;
+          const { showGoalSettings } = settingsModule;
+          return showGoalSettings(runtime, menuCtx, {
+            settingsPath: options.settingsPath,
+            initialScreen: target,
+            getExternalEditorCommand,
+          });
+        };
+        await showGoalManager(runtime, commands, ctx, showSettings, getExternalEditorCommand);
+        return;
       }
-    },
-  });
+      switch (result.kind) {
+        case "show":
+          commands.showGoal(ctx);
+          return;
+        case "pause":
+          commands.pauseGoal(ctx);
+          return;
+        case "resume":
+          await commands.resumeGoal(ctx);
+          return;
+        case "clear":
+          commands.clearGoal(ctx);
+          return;
+        case "edit":
+          await commands.editGoal(result.objective ?? "", result.tokenBudget, ctx);
+          return;
+        case "start":
+          await commands.startGoal(result.objective ?? "", result.tokenBudget, ctx);
+          return;
+      }
+    } catch (error) {
+      if (isStaleContextError(error)) return;
+      throw error;
+    }
+  };
 }
 
 function reportCommandError(message: string, ctx: ExtensionCommandContext) {

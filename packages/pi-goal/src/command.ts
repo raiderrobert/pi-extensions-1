@@ -1,3 +1,8 @@
+export const goalCommandSpec = {
+  description: "Run a goal to completion: /goal [--tokens 100k] <goal_to_complete>",
+  getArgumentCompletions: completeGoalArguments,
+};
+
 const MAX_OBJECTIVE_LENGTH = 4_000;
 
 export interface CommandResult {

@@ -1,4 +1,9 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionHandler,
+  SessionShutdownEvent,
+  SessionStartEvent,
+} from "@earendil-works/pi-coding-agent";
 import { currentTokenTotal } from "./accounting.js";
 import { SUMMARY_MESSAGE } from "./completion-summary.js";
 import { ContinuationGuard } from "./continuation.js";
@@ -43,6 +48,17 @@ export function registerGoalLifecycle(
   runController: GoalRunController,
   options: GoalLifecycleOptions = {},
 ) {
+  const { start, shutdown } = createGoalLifecycle(pi, runtime, runController, options);
+  pi.on("session_start", start);
+  pi.on("session_shutdown", shutdown);
+}
+
+export function createGoalLifecycle(
+  pi: ExtensionAPI,
+  runtime: GoalRuntime,
+  runController: GoalRunController,
+  options: GoalLifecycleOptions = {},
+) {
   // Pi invalidates this module's ExtensionContext when the session is replaced
   // or reloaded, but detached prompts and queued emits can still invoke these
   // handlers afterward. After session_shutdown every ctx getter throws a stale
@@ -54,7 +70,7 @@ export function registerGoalLifecycle(
   const continuation = new ContinuationGuard(runtime);
   let mixedWaitCalls: Set<string> | undefined;
   let endedGoalRun: { goalId: string; aborted: boolean } | undefined;
-  pi.on("session_start", async (_event, ctx) => {
+  const start: ExtensionHandler<SessionStartEvent> = (_event, ctx) => {
     runtime.editorHandoff.retired = true;
     runtime.editorHandoff = {};
     sessionActive = true;
@@ -139,9 +155,9 @@ export function registerGoalLifecycle(
       runtime.ensureInactiveGoalContextContract(ctx);
       ctx.ui.setStatus(STATUS_KEY, undefined);
     }
-  });
+  };
 
-  pi.on("session_shutdown", (event, ctx) => {
+  const shutdown: ExtensionHandler<SessionShutdownEvent> = (event, ctx) => {
     if (event.reason === "quit") runtime.editorHandoff.retired = true;
     sessionActive = false;
     report.reset();
@@ -172,7 +188,7 @@ export function registerGoalLifecycle(
     runtime.releaseWorkflow();
     runtime.unbindWorkflowSession(shutdownSession);
     return runtime.editorHandoff.pending;
-  });
+  };
 
   pi.on("model_select", (_event, ctx) => {
     if (sessionActive) runtime.usageLimitRecovery.modelChanged(ctx);
@@ -659,6 +675,8 @@ export function registerGoalLifecycle(
     runtime.clearSettledSafetyTracking();
     report.settle(runtime, ctx, event.aborted, options.settingsPath);
   });
+
+  return { start, shutdown };
 
   function claimCompactionRecovery(goalId: string) {
     const lengthRecovery = runtime.pendingLengthRecovery?.goalId === goalId ? runtime.pendingLengthRecovery : undefined;
